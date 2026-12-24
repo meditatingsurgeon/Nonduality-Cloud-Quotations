@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { PrismaClient } from '@prisma/client';
 import { execSync } from 'child_process';
+import { randomBytes } from 'crypto';
 import cors from 'cors';
 import multer from 'multer';
 import Papa from 'papaparse';
@@ -40,35 +41,15 @@ app.use(express.json());
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecret';
-
-// Reset Admin Password
-app.post('/api/admin/reset-password', async (req, res) => {
-  console.log('Reset password route hit');
-  try {
-    const { newPassword } = req.body;
-    if (!newPassword) {
-      console.log('Reset password failed: No newPassword provided');
-      return res.status(400).json({ error: 'No newPassword provided' });
-    }
-    const admin = await prisma.admin.findFirst({ where: { username: 'admin' } });
-    if (!admin) {
-      return res.status(404).json({ error: 'Admin not found' });
-    }
-    console.log('Admin found:', admin.id);
-    const hashedPassword = bcrypt.hashSync(newPassword, 10);
-    console.log('Attempting update with ID:', admin.id);
-    await prisma.admin.update({
-      where: { id: admin.id },
-      data: { password: hashedPassword },
-    });
-    console.log('Password reset successfully');
-    res.json({ success: true });
-  } catch (error) {
-    console.error('Reset password error:', error);
-    res.status(500).json({ error: 'Internal server error', details: error instanceof Error ? error.message : String(error) });
-  }
-});
+// Signs admin login tokens. There is deliberately no fixed fallback: this repository is
+// public, so any default written here would let anyone forge an admin token. If the
+// variable is missing, or still holds the old published default, a random secret is used
+// for this process instead, and admins simply log in again after a restart.
+let JWT_SECRET = process.env.JWT_SECRET || '';
+if (!JWT_SECRET || JWT_SECRET === 'supersecret') {
+  console.warn('JWT_SECRET is not set (or is the old default): using a random secret until the next restart');
+  JWT_SECRET = randomBytes(32).toString('hex');
+}
 
 // Temporary route to check admin
 app.get('/api/admin/check', async (req, res) => {
@@ -94,6 +75,34 @@ const authenticateAdmin = (req: any, res: any, next: any) => {
     res.status(401).json({ error: 'Unauthorized' });
   }
 };
+
+// Reset Admin Password (admins only)
+app.post('/api/admin/reset-password', authenticateAdmin, async (req, res) => {
+  console.log('Reset password route hit');
+  try {
+    const { newPassword } = req.body;
+    if (!newPassword) {
+      console.log('Reset password failed: No newPassword provided');
+      return res.status(400).json({ error: 'No newPassword provided' });
+    }
+    const admin = await prisma.admin.findFirst({ where: { username: 'admin' } });
+    if (!admin) {
+      return res.status(404).json({ error: 'Admin not found' });
+    }
+    console.log('Admin found:', admin.id);
+    const hashedPassword = bcrypt.hashSync(newPassword, 10);
+    console.log('Attempting update with ID:', admin.id);
+    await prisma.admin.update({
+      where: { id: admin.id },
+      data: { password: hashedPassword },
+    });
+    console.log('Password reset successfully');
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    res.status(500).json({ error: 'Internal server error', details: error instanceof Error ? error.message : String(error) });
+  }
+});
 
 // Ensure Database Schema
 async function ensureDatabaseSchema() {
