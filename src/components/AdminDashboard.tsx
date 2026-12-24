@@ -33,12 +33,23 @@ export default function AdminDashboard() {
     }
   }, [navigate]);
 
+  // Sends the login token with a request. If the login has expired, goes back to the login page.
+  const authFetch = async (url: string, options: RequestInit = {}) => {
+    const headers = new Headers(options.headers);
+    headers.set('Authorization', `Bearer ${localStorage.getItem('adminToken')}`);
+    const res = await fetch(url, { ...options, headers });
+    if (res.status === 401) {
+      localStorage.removeItem('adminToken');
+      navigate('/login');
+      throw new Error('Login expired');
+    }
+    return res;
+  };
+
   const fetchQuotes = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/quotes', {
-        headers: { Authorization: `Bearer ${localStorage.getItem('adminToken')}` }
-      });
+      const res = await authFetch('/api/quotes');
       const data = await res.json();
       setQuotes(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -71,7 +82,7 @@ export default function AdminDashboard() {
   const handleAddQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/quotes', {
+      const res = await authFetch('/api/quotes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newQuote),
@@ -95,20 +106,24 @@ export default function AdminDashboard() {
   const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this quote?')) return;
     try {
-      await fetch(`/api/quotes/${id}`, { method: 'DELETE' });
+      const res = await authFetch(`/api/quotes/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete quote');
       fetchQuotes();
     } catch (error) {
       console.error('Failed to delete quote:', error);
+      alert('Failed to delete quote.');
     }
   };
 
   const handleResetUsage = async () => {
     if (!confirm('Are you sure you want to reset all usage history?')) return;
     try {
-      await fetch('/api/quotes/reset-usage', { method: 'POST' });
+      const res = await authFetch('/api/quotes/reset-usage', { method: 'POST' });
+      if (!res.ok) throw new Error('Failed to reset usage');
       fetchQuotes();
     } catch (error) {
       console.error('Failed to reset usage:', error);
+      alert('Failed to reset usage.');
     }
   };
 
@@ -175,11 +190,12 @@ export default function AdminDashboard() {
     e.preventDefault();
     if (!editingQuote) return;
     try {
-      await fetch(`/api/quotes/${editingQuote.id}`, {
+      const res = await authFetch(`/api/quotes/${editingQuote.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(editingQuote),
       });
+      if (!res.ok) throw new Error('Failed to update quote');
       setEditingQuote(null);
       fetchQuotes();
     } catch (error) {

@@ -51,6 +51,10 @@ if (!JWT_SECRET || JWT_SECRET === 'supersecret') {
   JWT_SECRET = randomBytes(32).toString('hex');
 }
 
+// Makes text safe to place inside HTML (element content or quoted attributes)
+const escapeHtml = (value: unknown) =>
+  String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 // Temporary route to check admin
 app.get('/api/admin/check', async (req, res) => {
   const admin = await prisma.admin.findFirst({ where: { username: 'admin' } });
@@ -397,8 +401,8 @@ app.get('/api/quote/daily', async (req, res) => {
   }
 });
 
-// Save internet quote to DB
-app.post('/api/quote/save', async (req, res) => {
+// Save internet quote to DB (admins only: a saved quote becomes today's quote for everyone)
+app.post('/api/quote/save', authenticateAdmin, async (req, res) => {
   try {
     const { text: rawText, author, category } = req.body;
     const text = rawText.replace(/^"+|"+$/g, '');
@@ -439,22 +443,27 @@ app.get('/quote/:id', async (req, res) => {
     let html = fs.readFileSync(indexPath, 'utf-8');
 
     // Inject meta tags
-    const metaTags = `<title>${quote.text}</title>
-<meta property="og:title" content="${quote.text}" />
-<meta property="og:description" content="— ${quote.author}" />
+    const text = escapeHtml(quote.text);
+    const author = escapeHtml(quote.author);
+    const image = escapeHtml(imageUrl);
+    const pageUrl = escapeHtml(`${baseUrl}/quote/${quote.id}`);
+    const metaTags = `<title>${text}</title>
+<meta property="og:title" content="${text}" />
+<meta property="og:description" content="— ${author}" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Nonduality Quotes" />
-<meta property="og:image" content="${imageUrl}" />
-<meta property="og:image:secure_url" content="${imageUrl}" />
+<meta property="og:image" content="${image}" />
+<meta property="og:image:secure_url" content="${image}" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:url" content="${baseUrl}/quote/${id}" />
-<link rel="canonical" href="${baseUrl}/quote/${id}" />
+<meta property="og:url" content="${pageUrl}" />
+<link rel="canonical" href="${pageUrl}" />
 <meta name="twitter:card" content="summary_large_image" />`;
 
     // Replace title and inject meta tags before </head>
     html = html.replace(/<title>.*?<\/title>/s, '');
-    html = html.replace('</head>', `${metaTags}</head>`);
+    // A function, so that `$` in a quote is not read as a replacement pattern
+    html = html.replace('</head>', () => `${metaTags}</head>`);
 
     res.send(html);
   } catch (e) {
@@ -564,8 +573,11 @@ app.get('/api/background', async (req, res) => {
 // Embed endpoints
 app.get('/embed/daily-quote', async (req, res) => {
   const theme = req.query.theme === 'dark' ? 'dark' : 'light';
-  const accent = req.query.accent || '#C9A84C';
-  const font = req.query.font || 'inherit';
+  // These two go into the page's CSS, so only plain colour and font values are accepted
+  const cssValue = (value: unknown, allowed: RegExp, fallback: string) =>
+    typeof value === 'string' && allowed.test(value) ? value : fallback;
+  const accent = cssValue(req.query.accent, /^(#[0-9a-f]{3,8}|[a-z]{1,30})$/i, '#C9A84C');
+  const font = cssValue(req.query.font, /^[a-z0-9 ,'"-]{1,100}$/i, 'inherit');
   
   const bg = theme === 'dark' ? '#1C1C1E' : '#FAF7F2';
   const text = theme === 'dark' ? '#FAF7F2' : '#1C1C1E';
@@ -598,8 +610,8 @@ app.get('/embed/daily-quote', async (req, res) => {
       </head>
       <body>
         <div class="quote-embed">
-          <div class="quote-text">"${quote?.text || 'Loading...'}"</div>
-          <div class="quote-author">— ${quote?.author || 'Unknown'}</div>
+          <div class="quote-text">"${escapeHtml(quote?.text || 'Loading...')}"</div>
+          <div class="quote-author">— ${escapeHtml(quote?.author || 'Unknown')}</div>
         </div>
       </body>
       </html>
@@ -630,9 +642,9 @@ app.get('/embed/widget.js', async (req, res) => {
         if (container) {
           container.innerHTML = \`
             <blockquote style="margin: 0; padding: 1em; border-left: 4px solid #C9A84C; font-style: italic;">
-              "\${${JSON.stringify(quote?.text || '')}}"
+              "\${${JSON.stringify(escapeHtml(quote?.text))}}"
               <footer style="margin-top: 0.5em; font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.05em; color: #8A9E8A;">
-                — \${${JSON.stringify(quote?.author || '')}}
+                — \${${JSON.stringify(escapeHtml(quote?.author))}}
               </footer>
             </blockquote>
           \`;
@@ -655,6 +667,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static('dist'));
+    // Pages drawn by the front end, so that opening or refreshing them directly works
+    app.get(['/admin', '/login'], (req, res) => res.sendFile(join(__dirname, 'dist', 'index.html')));
   }
 
   app.listen(PORT, '0.0.0.0', () => {
