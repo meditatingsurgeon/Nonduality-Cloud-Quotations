@@ -46,10 +46,14 @@ export default function QuoteCard() {
           
           const saveRes = await fetch('/api/quote/save', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${localStorage.getItem('adminToken')}`
+            },
             body: JSON.stringify(aiQuote)
           });
-          quoteData = await saveRes.json();
+          // Only an admin's visit can store the quote; other visitors still see it
+          quoteData = saveRes.ok ? await saveRes.json() : { ...aiQuote, id: 'unsaved' };
         } catch (aiError) {
           console.error('AI fetch error:', aiError);
           quoteData = {
